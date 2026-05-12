@@ -1,0 +1,1 @@
+export const MNUENOMICS = "abandon ability able about above absent absorb abstract absurd abuse access accident"
