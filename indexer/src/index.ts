@@ -1,63 +1,84 @@
-import { JsonRpcProvider } from "ethers";
-import axios from "axios";
-let CURRENT_BLOCK_NUMBER = 21695414;
+import { getAddress, JsonRpcProvider, toBeHex } from "ethers";
 
-const provider = new JsonRpcProvider('https://eth-mainnet.g.alchemy.com/v2/VS_G9xDMQG_HPhdkfLB5r')
+function requireEnvironmentVariable(name: string): string {
+    const value = process.env[name]?.trim();
 
-async function main() {
-    // get the interested addresses from the DB
+    if (!value) {
+        throw new Error(`Missing required environment variable: ${name}`);
+    }
 
-    const interestedAddress = ["0x5Ea7685503af99933Aa3b0d604f267172D8515AE", "0x0319CdC822312F67c018d747470660F7a1FE2C61"];
+    return value;
+}
 
-    const transactions = await getTransactionReceipt(CURRENT_BLOCK_NUMBER.toString());
+function parseBlockNumber(value: string | undefined): number {
+    const blockNumber = Number(value ?? "21695414");
 
-    const interestedTransactions = transactions?.result.filter(x => interestedAddress.includes(x.to))
+    if (!Number.isSafeInteger(blockNumber) || blockNumber < 0) {
+        throw new Error("START_BLOCK_NUMBER must be a non-negative safe integer");
+    }
 
-    const fullTxns = await Promise.all(interestedTransactions.map(async ({transactionHash}) => {
-        const txn = await provider.getTransaction(transactionHash);
-        return txn;
-    }))
+    return blockNumber;
+}
 
-    console.log(fullTxns)
+function parseRpcUrl(value: string): string {
+    const url = new URL(value);
 
-    // Bad approach => Update the balance in the database. 
+    if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") {
+        throw new Error("ETHEREUM_RPC_URL must use HTTPS unless it targets localhost");
+    }
 
+    return url.toString();
 }
 
 interface TransactionReceipt {
     transactionHash: string;
     from: string;
-    to: string;
+    to: string | null;
 }
 
-interface TransactionReceiptResponse {
-    result: TransactionReceipt[]
+function isTransactionReceipt(value: unknown): value is TransactionReceipt {
+    return typeof value === "object"
+        && value !== null
+        && "transactionHash" in value
+        && typeof value.transactionHash === "string"
+        && "from" in value
+        && typeof value.from === "string"
+        && "to" in value
+        && (typeof value.to === "string" || value.to === null);
 }
 
-async function getTransactionReceipt(blockNumber: string): Promise<TransactionReceiptResponse> {
-    let data = JSON.stringify({
-        "id": 1,
-        "jsonrpc": "2.0",
-        "method": "eth_getBlockReceipts",
-        "params": [
-          "0x14B0BB7" // TODO: add block number here
-        ]
-      });
-      
-      let config = {
-        method: 'post',
-        maxBodyLength: Infinity,
-        url: 'https://eth-mainnet.g.alchemy.com/v2/e3fUoPqdyoLlCGWNHdY2lEOaovOsKddu',
-        headers: { 
-          'accept': 'application/json', 
-          'content-type': 'application/json', 
-          'Cookie': '_cfuvid=Qn1QTPgL8vHUo0A_cayd0JmLEtgJy5VQKGI5IFuem44-1737735399258-0.0.1.1-604800000'
-        },
-        data : data
-      };
-      
-      const response = await axios.request(config)
-      return response.data;
+const provider = new JsonRpcProvider(parseRpcUrl(requireEnvironmentVariable("ETHEREUM_RPC_URL")));
+const currentBlockNumber = parseBlockNumber(process.env.START_BLOCK_NUMBER);
+
+async function getTransactionReceipts(blockNumber: number): Promise<TransactionReceipt[]> {
+    const response: unknown = await provider.send("eth_getBlockReceipts", [toBeHex(blockNumber)]);
+
+    if (!Array.isArray(response) || !response.every(isTransactionReceipt)) {
+        throw new Error("Ethereum RPC returned invalid block receipts");
+    }
+
+    return response;
 }
 
-main()
+async function main(): Promise<void> {
+    const interestedAddresses = new Set([
+        "0x5Ea7685503af99933Aa3b0d604f267172D8515AE",
+        "0x0319CdC822312F67c018d747470660F7a1FE2C61",
+    ].map((address) => getAddress(address)));
+
+    const transactions = await getTransactionReceipts(currentBlockNumber);
+    const interestedTransactions = transactions.filter(
+        (transaction) => transaction.to !== null && interestedAddresses.has(getAddress(transaction.to))
+    );
+
+    const fullTransactions = await Promise.all(
+        interestedTransactions.map(({ transactionHash }) => provider.getTransaction(transactionHash))
+    );
+
+    console.log(fullTransactions);
+}
+
+main().catch(() => {
+    console.error("Indexer failed");
+    process.exit(1);
+});
