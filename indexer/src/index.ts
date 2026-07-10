@@ -11,14 +11,24 @@ async function main() {
 
     const transactions = await getTransactionReceipt(CURRENT_BLOCK_NUMBER.toString());
 
-    const interestedTransactions = transactions?.result.filter(x => interestedAddress.includes(x.to))
+    const interestedTransactions = transactions.result.filter(
+        transaction => transaction.to !== null && interestedAddress.includes(transaction.to)
+    );
 
     const fullTxns = await Promise.all(interestedTransactions.map(async ({transactionHash}) => {
-        const txn = await provider.getTransaction(transactionHash);
-        return txn;
-    }))
+        try {
+            const txn = await provider.getTransaction(transactionHash);
+            if (txn === null) {
+                throw new Error("Transaction was not found");
+            }
 
-    console.log(fullTxns)
+            return txn;
+        } catch (error: unknown) {
+            throw new Error(`Failed to fetch transaction ${transactionHash}`, { cause: error });
+        }
+    }));
+
+    console.log(fullTxns);
 
     // Bad approach => Update the balance in the database. 
 
@@ -27,37 +37,62 @@ async function main() {
 interface TransactionReceipt {
     transactionHash: string;
     from: string;
-    to: string;
+    to: string | null;
+}
+
+interface JsonRpcError {
+    code: number;
+    message: string;
 }
 
 interface TransactionReceiptResponse {
-    result: TransactionReceipt[]
+    result?: TransactionReceipt[];
+    error?: JsonRpcError;
 }
 
-async function getTransactionReceipt(blockNumber: string): Promise<TransactionReceiptResponse> {
-    let data = JSON.stringify({
+async function getTransactionReceipt(blockNumber: string): Promise<{ result: TransactionReceipt[] }> {
+    const data = JSON.stringify({
         "id": 1,
         "jsonrpc": "2.0",
         "method": "eth_getBlockReceipts",
         "params": [
-          "0x14B0BB7" // TODO: add block number here
+          `0x${BigInt(blockNumber).toString(16)}`
         ]
-      });
+    });
       
-      let config = {
+    const config = {
         method: 'post',
         maxBodyLength: Infinity,
         url: 'https://eth-mainnet.g.alchemy.com/v2/e3fUoPqdyoLlCGWNHdY2lEOaovOsKddu',
         headers: { 
           'accept': 'application/json', 
-          'content-type': 'application/json', 
-          'Cookie': '_cfuvid=Qn1QTPgL8vHUo0A_cayd0JmLEtgJy5VQKGI5IFuem44-1737735399258-0.0.1.1-604800000'
+          'content-type': 'application/json'
         },
         data : data
-      };
-      
-      const response = await axios.request(config)
-      return response.data;
+    };
+
+    try {
+        const response = await axios.request<TransactionReceiptResponse>(config);
+
+        if (response.data.error) {
+            throw new Error(
+                `Ethereum RPC error ${response.data.error.code}: ${response.data.error.message}`
+            );
+        }
+
+        if (!Array.isArray(response.data.result)) {
+            throw new Error("Ethereum RPC response did not contain transaction receipts");
+        }
+
+        return { result: response.data.result };
+    } catch (error: unknown) {
+        throw new Error(`Failed to fetch receipts for block ${blockNumber}`, { cause: error });
+    }
 }
 
-main()
+try {
+    await main();
+} catch (error: unknown) {
+    console.error("Indexer failed", error);
+    throw error;
+}
