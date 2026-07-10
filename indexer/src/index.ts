@@ -1,8 +1,9 @@
 import { JsonRpcProvider } from "ethers";
 import axios from "axios";
+import { alchemyMainnetUrl, ALCHEMY_PROVIDER_API_KEY, ALCHEMY_RECEIPTS_API_KEY } from "./config.js";
 let CURRENT_BLOCK_NUMBER = 21695414;
 
-const provider = new JsonRpcProvider('https://eth-mainnet.g.alchemy.com/v2/VS_G9xDMQG_HPhdkfLB5r')
+const provider = new JsonRpcProvider(alchemyMainnetUrl(ALCHEMY_PROVIDER_API_KEY))
 
 async function main() {
     // get the interested addresses from the DB
@@ -47,7 +48,7 @@ async function getTransactionReceipt(blockNumber: string): Promise<TransactionRe
       let config = {
         method: 'post',
         maxBodyLength: Infinity,
-        url: 'https://eth-mainnet.g.alchemy.com/v2/e3fUoPqdyoLlCGWNHdY2lEOaovOsKddu',
+        url: alchemyMainnetUrl(ALCHEMY_RECEIPTS_API_KEY),
         headers: { 
           'accept': 'application/json', 
           'content-type': 'application/json', 
